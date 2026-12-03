@@ -18,6 +18,7 @@
       <div
         @click="() => onFileClick(file)"
         class="files__preview"
+        :class="{ 'files__preview--image': file.type === 'image' }"
         v-for="file in attachFiles"
       >
         <n-tooltip trigger="hover">
@@ -40,14 +41,68 @@
     </div>
   </render>
 
-  <n-modal
-    v-model:show="currentImage.visible"
-    preset="card"
-    style="max-width: 600px"
-    :title="currentImage.alt"
-  >
-    <img style="width: 100%" :alt="currentImage.alt" :src="currentImage.src" />
-  </n-modal>
+  <Teleport to="body">
+    <div
+      v-if="currentImage.visible"
+      class="chat-image-viewer"
+      @click.self="currentImage.visible = false"
+      @wheel.stop
+    >
+      <button
+        class="chat-image-viewer__close"
+        type="button"
+        aria-label="Close"
+        @click="currentImage.visible = false"
+      >
+        ×
+      </button>
+      <img
+        :class="{ 'is-zoomed': imageZoomed }"
+        :alt="currentImage.alt"
+        :src="currentImage.src"
+        @click="closeImageOnEmpty"
+      />
+      <div class="chat-image-viewer__bar">
+        <div class="chat-image-viewer__who">
+          <user-avatar round :size="36" :avatar="viewerSender" />
+          <div>
+            <div class="chat-image-viewer__name">{{ viewerSender }}</div>
+            <div class="chat-image-viewer__time">{{ openedAt }}</div>
+          </div>
+        </div>
+        <div class="chat-image-viewer__thumbs">
+          <button
+            v-for="file in gallery"
+            :key="file.url"
+            type="button"
+            :class="{ 'is-on': file.url === currentImage.src }"
+            @click="showImage(file)"
+          >
+            <img :src="file.url" :alt="file.name" />
+          </button>
+        </div>
+        <div class="chat-image-viewer__tools">
+          <button type="button" title="Zoom" @click="imageZoomed = !imageZoomed">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.5" />
+              <path d="M15.5 15.5 20 20" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            title="Download"
+            @click="downloadFile(currentImage.alt, currentImage.src)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 4v11" />
+              <path d="m7 11 5 5 5-5" />
+              <path d="M5 20h14" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 
   <n-dropdown
     placement="bottom-start"
@@ -71,6 +126,7 @@ import {
   onMounted,
   onUnmounted,
   reactive,
+  watch,
   ref,
   toRefs,
 } from "vue";
@@ -81,7 +137,6 @@ import {
   NH2,
   NH3,
   NIcon,
-  NModal,
   NSpace,
   NText,
   NTooltip,
@@ -90,7 +145,7 @@ import {
 import messageContent from "./message/message_content.vue";
 import messagePoll from "./message/message_poll.vue";
 
-import { Kind, Message, Role, User } from "../../connect/cc/cc_pb";
+import { Chat, Kind, Message, Role, User } from "../../connect/cc/cc_pb";
 import { useCcStore } from "../../store/chatting";
 import { useAppStore } from "../../store/app";
 
@@ -375,7 +430,7 @@ const attachFiles = computed<AttachFile[]>(() => {
 
   const files: AttachFile[] = attachments?.map(({ url, title }) => {
     return {
-      url: `https://${url}`,
+      url: /^https?:\/\//.test(url) ? url : `https://${url}`,
       name: title,
       type: !!title.match(/\.(jpg|jpeg|png|gif|svg)$/i) ? "image" : "document",
     };
@@ -586,10 +641,126 @@ function render(props: RenderProps, { slots }: any) {
 }
 
 const currentImage = reactive({ src: "", alt: "", visible: false });
+const imageZoomed = ref(false);
+
+const gallery = computed(() => {
+  const chat = store.currentChat;
+  const list = chat
+    ? store.chat_messages(chat as unknown as Chat)
+    : [message.value];
+  const files: (AttachFile & { sender: string; sent: number })[] = [];
+  for (const item of list) {
+    for (const uuid of item.attachments ?? []) {
+      const attachment = store.attachments.get(uuid);
+      if (!attachment || attachment === true) continue;
+      const title = attachment.title || "";
+      if (!/\.(jpe?g|png|gif|webp|svg)$/i.test(title)) continue;
+      files.push({
+        url: /^https?:\/\//.test(attachment.url)
+          ? attachment.url
+          : `https://${attachment.url}`,
+        name: title,
+        type: "image",
+        sender: users.value.get(item.sender)?.title ?? "Unknown",
+        sent: Number(item.sent),
+      });
+    }
+  }
+  if (files.length) return files;
+  return attachFiles.value
+    .filter((file) => file.type === "image")
+    .map((file) => ({
+      ...file,
+      sender: sender.value,
+      sent: Number(message.value.sent),
+    }));
+});
+
+const shownImage = computed(
+  () => gallery.value.find((file) => file.url === currentImage.src) ?? gallery.value[0]
+);
+
+const viewerSender = computed(() => shownImage.value?.sender ?? sender.value);
+
+function formatSent(ts: number) {
+  if (!ts) return "";
+  const date = new Date(ts);
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const today = date.toDateString() === new Date().toDateString();
+  return today ? `Сегодня, ${time}` : `${date.toLocaleDateString()}, ${time}`;
+}
+
+const openedAt = computed(() =>
+  formatSent(shownImage.value?.sent ?? Number(message.value.sent))
+);
+
+function closeImageOnEmpty(event: MouseEvent) {
+  const img = event.currentTarget as HTMLImageElement;
+  const rect = img.getBoundingClientRect();
+  const naturalWidth = img.naturalWidth;
+  const naturalHeight = img.naturalHeight;
+  if (!naturalWidth || !naturalHeight) {
+    currentImage.visible = false;
+    return;
+  }
+  const scale = Math.min(rect.width / naturalWidth, rect.height / naturalHeight);
+  const drawnWidth = naturalWidth * scale;
+  const drawnHeight = naturalHeight * scale;
+  const left = rect.left + (rect.width - drawnWidth) / 2;
+  const top = rect.top + (rect.height - drawnHeight) / 2;
+  const inside =
+    event.clientX >= left &&
+    event.clientX <= left + drawnWidth &&
+    event.clientY >= top &&
+    event.clientY <= top + drawnHeight;
+  if (!inside) currentImage.visible = false;
+}
+
+function showImage(file: AttachFile) {
+  currentImage.src = file.url;
+  currentImage.alt = file.name;
+  imageZoomed.value = false;
+}
+
+function stepImage(direction: 1 | -1) {
+  const files = gallery.value;
+  if (files.length < 2) return;
+  const index = files.findIndex((file) => file.url === currentImage.src);
+  const next = files[(index + direction + files.length) % files.length];
+  showImage(next);
+}
+
+function onViewerKey(event: KeyboardEvent) {
+  if (event.key === "Escape") currentImage.visible = false;
+  if (event.key === "ArrowRight") {
+    event.preventDefault();
+    stepImage(1);
+  }
+  if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    stepImage(-1);
+  }
+}
+
+watch(
+  () => currentImage.visible,
+  (open) => {
+    document.body.style.overflow = open ? "hidden" : "";
+    if (open) window.addEventListener("keydown", onViewerKey);
+    else window.removeEventListener("keydown", onViewerKey);
+  }
+);
+
+onUnmounted(() => {
+  document.body.style.overflow = "";
+  window.removeEventListener("keydown", onViewerKey);
+});
+
 function onFileClick(file: AttachFile) {
   if (file.type === "image") {
     currentImage.src = file.url;
     currentImage.alt = file.name;
+    imageZoomed.value = false;
     currentImage.visible = true;
   } else {
     downloadFile(file.name, file.url);
@@ -625,8 +796,12 @@ async function downloadFile(name: string, link: string) {
 .chat__files {
   display: flex;
   justify-self: start;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   grid-column: 1 / 3;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .chat__files .files__preview {
@@ -641,11 +816,167 @@ async function downloadFile(name: string, link: string) {
   cursor: pointer;
 }
 
+.chat__files .files__preview--image {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+}
+
 .chat__files .files__preview > img {
   height: 100%;
   width: auto;
   max-width: 100%;
   object-fit: cover;
+}
+
+.chat__files .files__preview--image img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 920px);
+  max-height: 640px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.chat-image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: flex;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(0, 0, 0, 0.88);
+  padding: 16px 16px 108px;
+  box-sizing: border-box;
+}
+
+.chat-image-viewer > img {
+  display: block;
+  width: calc(100vw - 32px);
+  height: calc(100vh - 140px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 140px);
+  margin: auto;
+  flex-shrink: 0;
+  object-fit: contain;
+  cursor: zoom-out;
+}
+
+.chat-image-viewer__bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4002;
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) auto minmax(120px, 1fr);
+  align-items: center;
+  gap: 16px;
+  min-height: 84px;
+  padding: 8px 16px 12px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.82) 28%);
+  color: #fff;
+}
+
+.chat-image-viewer__who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chat-image-viewer__name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.chat-image-viewer__time {
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 12px;
+}
+
+.chat-image-viewer__thumbs {
+  display: flex;
+  gap: 8px;
+  max-width: 46vw;
+  overflow-x: auto;
+}
+
+.chat-image-viewer__thumbs button {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 62px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #111;
+  cursor: pointer;
+}
+
+.chat-image-viewer__thumbs button.is-on {
+  border-color: #fff;
+}
+
+.chat-image-viewer__thumbs img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chat-image-viewer__tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.chat-image-viewer__tools button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+
+.chat-image-viewer__tools button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.chat-image-viewer__tools svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chat-image-viewer__close {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 4001;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .chat__files .files__preview .document-icon {

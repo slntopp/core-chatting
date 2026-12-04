@@ -57,6 +57,7 @@
         ×
       </button>
       <img
+        ref="viewerImage"
         :class="{ 'is-zoomed': imageScale > 1 }"
         :alt="currentImage.alt"
         :src="currentImage.src"
@@ -653,6 +654,7 @@ function render(props: RenderProps, { slots }: any) {
 }
 
 const currentImage = reactive({ src: "", alt: "", visible: false });
+const viewerImage = ref<HTMLImageElement | null>(null);
 const imageScale = ref(1);
 const imagePan = reactive({ x: 0, y: 0 });
 const imageDrag = { active: false, moved: false, x: 0, y: 0 };
@@ -663,15 +665,42 @@ function resetImageZoom() {
   imagePan.y = 0;
 }
 
+function zoomAt(img: HTMLImageElement, nextScale: number, clientX: number, clientY: number) {
+  const prev = imageScale.value || 1;
+  const next = Math.min(4, Math.max(1, nextScale));
+  if (next <= 1) {
+    resetImageZoom();
+    return;
+  }
+  const rect = img.getBoundingClientRect();
+  const visualCenterX = rect.left + rect.width / 2;
+  const visualCenterY = rect.top + rect.height / 2;
+  const pointX = (clientX - visualCenterX) / prev;
+  const pointY = (clientY - visualCenterY) / prev;
+  const layoutCenterX = visualCenterX - imagePan.x;
+  const layoutCenterY = visualCenterY - imagePan.y;
+  const maxX = (img.offsetWidth * (next - 1)) / 2;
+  const maxY = (img.offsetHeight * (next - 1)) / 2;
+  imageScale.value = next;
+  imagePan.x = Math.min(maxX, Math.max(-maxX, clientX - layoutCenterX - pointX * next));
+  imagePan.y = Math.min(maxY, Math.max(-maxY, clientY - layoutCenterY - pointY * next));
+}
+
 function toggleImageZoom() {
-  if (imageScale.value > 1) resetImageZoom();
-  else imageScale.value = 2;
+  const img = viewerImage.value;
+  if (!img || imageScale.value > 1) {
+    resetImageZoom();
+    return;
+  }
+  const rect = img.getBoundingClientRect();
+  zoomAt(img, 2, rect.left + rect.width / 2, rect.top + rect.height / 2);
 }
 
 function onViewerWheel(event: WheelEvent) {
+  const img = viewerImage.value;
+  if (!img) return;
   const next = event.deltaY < 0 ? imageScale.value * 1.12 : imageScale.value / 1.12;
-  imageScale.value = Math.min(4, Math.max(1, next));
-  if (imageScale.value === 1) resetImageZoom();
+  zoomAt(img, next, event.clientX, event.clientY);
 }
 
 function onImagePointerDown(event: PointerEvent) {
@@ -914,8 +943,8 @@ async function downloadFile(name: string, link: string) {
 
 .chat-image-viewer > img {
   display: block;
-  width: calc(100vw - 32px);
-  height: calc(100vh - 140px);
+  width: auto;
+  height: auto;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 140px);
   margin: auto;

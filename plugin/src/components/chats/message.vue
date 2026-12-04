@@ -158,7 +158,7 @@ import { useAppStore } from "../../store/app";
 
 import UserAvatar from "../ui/user_avatar.vue";
 import UserItem from "../users/user_item.vue";
-import { addToClipboard, attachmentUrl, getRelativeTime } from "../../functions.ts";
+import { addToClipboard, getRelativeTime } from "../../functions.ts";
 import { useDefaultsStore } from "../../store/defaults.ts";
 import { storeToRefs } from "pinia";
 import { useUsersStore } from "../../store/users.ts";
@@ -421,6 +421,11 @@ const container_style = computed(() => {
   return style;
 });
 
+function fileUrl(url: string) {
+  if (!url) return url;
+  return /^https?:\/\//.test(url) ? url : `https://${url}`;
+}
+
 const attachFiles = computed<AttachFile[]>(() => {
   if (!message.value?.attachments) {
     return [];
@@ -437,7 +442,7 @@ const attachFiles = computed<AttachFile[]>(() => {
 
   const files: AttachFile[] = attachments?.map(({ url, title }) => {
     return {
-      url: attachmentUrl(url),
+      url: fileUrl(url),
       name: title,
       type: !!title.match(/\.(jpg|jpeg|png|gif|svg)$/i) ? "image" : "document",
     };
@@ -707,7 +712,7 @@ const gallery = computed(() => {
       const title = attachment.title || "";
       if (!/\.(jpe?g|png|gif|webp|svg)$/i.test(title)) continue;
       files.push({
-        url: attachmentUrl(attachment.url),
+        url: fileUrl(attachment.url),
         name: title,
         type: "image",
         sender: users.value.get(item.sender)?.title ?? "Unknown",

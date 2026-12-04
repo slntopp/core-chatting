@@ -122,7 +122,7 @@ import { useRoute, useRouter } from "vue-router";
 
 import { useAppStore } from "../../../store/app";
 import { useCcStore } from "../../../store/chatting";
-import { Chat, Message } from "../../../connect/cc/cc_pb";
+import { Chat, Kind, Message } from "../../../connect/cc/cc_pb";
 import { splitChatMessages } from "../../../functions";
 
 import ChatHeader from "../../../components/chats/layouts/chat_header.vue";
@@ -224,10 +224,12 @@ const footer = ref();
 function handle_edit(message: Message) {
   store.updating = true;
   store.current_message = JSON.parse(JSON.stringify(message));
-
-  if (message.underReview) {
-    footer.value.sendMode = "approve";
-  }
+  footer.value.sendMode =
+    message.kind == Kind.ADMIN_ONLY
+      ? "admin"
+      : message.underReview
+        ? "approve"
+        : "default";
 }
 
 const chatPaddingLeft = computed(() => (appStore.isMobile ? "12px" : "16px"));

@@ -46,7 +46,7 @@
       v-if="currentImage.visible"
       class="chat-image-viewer"
       @click.self="currentImage.visible = false"
-      @wheel.stop
+      @wheel.prevent="onViewerWheel"
     >
       <button
         class="chat-image-viewer__close"
@@ -57,10 +57,17 @@
         ×
       </button>
       <img
-        :class="{ 'is-zoomed': imageZoomed }"
+        :class="{ 'is-zoomed': imageScale > 1 }"
         :alt="currentImage.alt"
         :src="currentImage.src"
+        :style="{
+          transform: `translate(${imagePan.x}px, ${imagePan.y}px) scale(${imageScale})`,
+        }"
         @click="closeImageOnEmpty"
+        @pointerdown="onImagePointerDown"
+        @pointermove="onImagePointerMove"
+        @pointerup="onImagePointerUp"
+        @pointercancel="onImagePointerUp"
       />
       <div class="chat-image-viewer__bar">
         <div class="chat-image-viewer__who">
@@ -82,7 +89,7 @@
           </button>
         </div>
         <div class="chat-image-viewer__tools">
-          <button type="button" title="Zoom" @click="imageZoomed = !imageZoomed">
+          <button type="button" title="Zoom" @click="toggleImageZoom">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="10.5" cy="10.5" r="6.5" />
               <path d="M15.5 15.5 20 20" />
@@ -414,6 +421,11 @@ const container_style = computed(() => {
   return style;
 });
 
+function fileUrl(url: string) {
+  if (!url) return url;
+  return /^https?:\/\//.test(url) ? url : `https://${url}`;
+}
+
 const attachFiles = computed<AttachFile[]>(() => {
   if (!message.value?.attachments) {
     return [];
@@ -430,7 +442,7 @@ const attachFiles = computed<AttachFile[]>(() => {
 
   const files: AttachFile[] = attachments?.map(({ url, title }) => {
     return {
-      url: /^https?:\/\//.test(url) ? url : `https://${url}`,
+      url: fileUrl(url),
       name: title,
       type: !!title.match(/\.(jpg|jpeg|png|gif|svg)$/i) ? "image" : "document",
     };
@@ -641,7 +653,51 @@ function render(props: RenderProps, { slots }: any) {
 }
 
 const currentImage = reactive({ src: "", alt: "", visible: false });
-const imageZoomed = ref(false);
+const imageScale = ref(1);
+const imagePan = reactive({ x: 0, y: 0 });
+const imageDrag = { active: false, moved: false, x: 0, y: 0 };
+
+function resetImageZoom() {
+  imageScale.value = 1;
+  imagePan.x = 0;
+  imagePan.y = 0;
+}
+
+function toggleImageZoom() {
+  if (imageScale.value > 1) resetImageZoom();
+  else imageScale.value = 2;
+}
+
+function onViewerWheel(event: WheelEvent) {
+  const next = event.deltaY < 0 ? imageScale.value * 1.12 : imageScale.value / 1.12;
+  imageScale.value = Math.min(4, Math.max(1, next));
+  if (imageScale.value === 1) resetImageZoom();
+}
+
+function onImagePointerDown(event: PointerEvent) {
+  if (imageScale.value <= 1) return;
+  imageDrag.active = true;
+  imageDrag.moved = false;
+  imageDrag.x = event.clientX - imagePan.x;
+  imageDrag.y = event.clientY - imagePan.y;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function onImagePointerMove(event: PointerEvent) {
+  if (!imageDrag.active) return;
+  const x = event.clientX - imageDrag.x;
+  const y = event.clientY - imageDrag.y;
+  if (Math.hypot(x - imagePan.x, y - imagePan.y) > 3) imageDrag.moved = true;
+  const img = event.currentTarget as HTMLImageElement;
+  const maxX = (img.offsetWidth * (imageScale.value - 1)) / 2;
+  const maxY = (img.offsetHeight * (imageScale.value - 1)) / 2;
+  imagePan.x = Math.min(maxX, Math.max(-maxX, x));
+  imagePan.y = Math.min(maxY, Math.max(-maxY, y));
+}
+
+function onImagePointerUp() {
+  imageDrag.active = false;
+}
 
 const gallery = computed(() => {
   const chat = store.currentChat;
@@ -656,9 +712,7 @@ const gallery = computed(() => {
       const title = attachment.title || "";
       if (!/\.(jpe?g|png|gif|webp|svg)$/i.test(title)) continue;
       files.push({
-        url: /^https?:\/\//.test(attachment.url)
-          ? attachment.url
-          : `https://${attachment.url}`,
+        url: fileUrl(attachment.url),
         name: title,
         type: "image",
         sender: users.value.get(item.sender)?.title ?? "Unknown",
@@ -695,6 +749,10 @@ const openedAt = computed(() =>
 );
 
 function closeImageOnEmpty(event: MouseEvent) {
+  if (imageDrag.moved) {
+    imageDrag.moved = false;
+    return;
+  }
   const img = event.currentTarget as HTMLImageElement;
   const rect = img.getBoundingClientRect();
   const naturalWidth = img.naturalWidth;
@@ -719,7 +777,7 @@ function closeImageOnEmpty(event: MouseEvent) {
 function showImage(file: AttachFile) {
   currentImage.src = file.url;
   currentImage.alt = file.name;
-  imageZoomed.value = false;
+  resetImageZoom();
 }
 
 function stepImage(direction: 1 | -1) {
@@ -760,7 +818,7 @@ function onFileClick(file: AttachFile) {
   if (file.type === "image") {
     currentImage.src = file.url;
     currentImage.alt = file.name;
-    imageZoomed.value = false;
+    resetImageZoom();
     currentImage.visible = true;
   } else {
     downloadFile(file.name, file.url);
@@ -863,7 +921,17 @@ async function downloadFile(name: string, link: string) {
   margin: auto;
   flex-shrink: 0;
   object-fit: contain;
-  cursor: zoom-out;
+  transform-origin: center center;
+  cursor: zoom-in;
+  touch-action: none;
+}
+
+.chat-image-viewer > img.is-zoomed {
+  cursor: grab;
+}
+
+.chat-image-viewer > img.is-zoomed:active {
+  cursor: grabbing;
 }
 
 .chat-image-viewer__bar {

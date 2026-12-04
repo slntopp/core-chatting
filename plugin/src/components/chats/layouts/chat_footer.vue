@@ -406,6 +406,12 @@ function handle_begin_edit() {
     if (msg.sender == store.me.uuid) {
       store.updating = true;
       store.current_message = JSON.parse(JSON.stringify(msg));
+      sendMode.value =
+        msg.kind == Kind.ADMIN_ONLY
+          ? "admin"
+          : msg.underReview
+            ? "approve"
+            : "default";
 
       nextTick(() => {
         input.value?.focus();

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/slntopp/nocloud/pkg/nocloud/schema"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -78,6 +79,11 @@ func (s *MessagesServer) Get(ctx context.Context, req *connect.Request[cc.Chat])
 		return nil, err
 	}
 
+	if skipsRead(req.Header(), requestor) {
+		log.Debug("Read without marking", zap.String("chat", req.Msg.GetUuid()))
+		return connect.NewResponse(&cc.Messages{Messages: messages}), nil
+	}
+
 	for index := range messages {
 		if !core.In(requestor, messages[index].Readers) {
 			newMessage, err := s.msgCtrl.Read(ctx, messages[index], requestor)
@@ -96,6 +102,15 @@ func (s *MessagesServer) Get(ctx context.Context, req *connect.Request[cc.Chat])
 	go s.ps.Pub(ctx, requestor, &cc.Event{Type: cc.EventType_CHAT_READ, Item: &cc.Event_Chat{Chat: req.Msg}})
 
 	return resp, nil
+}
+
+// NoReadHeader asks Get to leave the messages unread. Only the root account
+// may use it: support tools read tickets as root and must not leave root's
+// mark on every message they look at. Anyone else gets the usual marking.
+const NoReadHeader = "Cc-No-Read"
+
+func skipsRead(h http.Header, requestor string) bool {
+	return requestor == schema.ROOT_ACCOUNT_KEY && h.Get(NoReadHeader) == "true"
 }
 
 func (s *MessagesServer) List(ctx context.Context, req *connect.Request[cc.MessagesListRequest]) (*connect.Response[cc.Messages], error) {

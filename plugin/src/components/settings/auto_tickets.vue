@@ -219,6 +219,83 @@
             placeholder="First message"
           />
         </n-tab-pane>
+
+        <n-tab-pane name="domain" tab="Domain">
+          <n-text depth="3" style="display: block; margin-bottom: 12px">
+            Creates a support ticket when a hosting order is kept but cPanel
+            cannot create the account, usually because the domain is already
+            taken. One ticket per order. Placeholders: {CLIENT_NAME},
+            {DOMAIN}, {INSTANCE}, {INSTANCE_UUID}, {PRODUCT}, {SERVICE_DETAILS},
+            {SERVICE}, {ERROR}, {EXISTING_INSTANCE}, {EXISTING_TITLE}
+          </n-text>
+
+          <div class="bots_config_switch">
+            <n-switch class="switch" v-model:value="domainTicket.enabled">
+              <template #checked> Active </template>
+              <template #unchecked> Disabled </template>
+            </n-switch>
+            <span> Enable automatic domain tickets. </span>
+          </div>
+
+          <n-text>Department</n-text>
+          <n-select
+            v-model:value="domainTicket.department"
+            clearable
+            filterable
+            placeholder="Department"
+            label-field="title"
+            value-field="key"
+            :options="departmentSelectOptions"
+          />
+
+          <n-text>Assignees</n-text>
+          <n-select
+            v-model:value="domainTicket.admins"
+            multiple
+            clearable
+            filterable
+            placeholder="Extra assignees (in addition to department admins)"
+            label-field="title"
+            value-field="uuid"
+            :options="adminSelectOptions"
+          />
+
+          <n-text>Responsible</n-text>
+          <n-select
+            v-model:value="domainTicket.responsible"
+            clearable
+            filterable
+            placeholder="Responsible"
+            label-field="title"
+            value-field="uuid"
+            :options="adminSelectOptions"
+          />
+
+          <n-text>Sender (WHMCS staff)</n-text>
+          <n-select
+            v-model:value="domainTicket.senderUuid"
+            clearable
+            filterable
+            placeholder="Staff UUID used to open the ticket"
+            label-field="title"
+            value-field="uuid"
+            :options="adminSelectOptions"
+          />
+
+          <n-text>Topic</n-text>
+          <n-input
+            v-model:value="domainTicket.topic"
+            placeholder="Ticket topic"
+          />
+
+          <n-text>Message</n-text>
+          <n-input
+            v-model:value="domainTicket.message"
+            type="textarea"
+            :autosize="{ minRows: 8, maxRows: 16 }"
+            placeholder="First message"
+          />
+        </n-tab-pane>
       </n-tabs>
 
       <n-space justify="end" style="margin: 10px 0 20px">
@@ -286,6 +363,16 @@ const IP_POOL_TICKET_KEYS = {
   responsible: "ip_pool_ticket.responsible",
 };
 
+const DOMAIN_TICKET_KEYS = {
+  enabled: "domain_taken_ticket.enabled",
+  department: "domain_taken_ticket.department",
+  topic: "domain_taken_ticket.topic",
+  message: "domain_taken_ticket.message",
+  senderUuid: "domain_taken_ticket.sender_uuid",
+  admins: "domain_taken_ticket.admins",
+  responsible: "domain_taken_ticket.responsible",
+};
+
 const PERIOD_OPTIONS = [
   { label: "Hourly — 3600s", value: 3600 },
   { label: "Daily — 86400s", value: 86400 },
@@ -299,6 +386,21 @@ const PERIOD_OPTIONS = [
 const DEFAULT_AUTO_TICKET_TOPIC =
   "Уведомление об удалении услуги: {INSTANCE}";
 const DEFAULT_IP_POOL_TICKET_TOPIC = "Нет свободных IP: {INSTANCE}";
+const DEFAULT_DOMAIN_TICKET_TOPIC = "Домен занят: {DOMAIN}";
+const DEFAULT_DOMAIN_TICKET_MESSAGE = `Здравствуйте.
+
+Заказ хостинга принят. Панель для домена {DOMAIN} не создана.
+
+Другая услуга: {EXISTING_TITLE} ({EXISTING_INSTANCE})
+Ошибка cPanel: {ERROR}
+
+Новая услуга: {SERVICE_DETAILS}
+Новый инстанс: {INSTANCE_UUID}
+Клиент: {CLIENT_NAME}
+
+Нужно проверить, кому принадлежит домен, и решить, что делать с заказом.
+
+С уважением, служба поддержки.`;
 const DEFAULT_IP_POOL_TICKET_MESSAGE = `Здравствуйте.
 
 Услуга "{SERVICE_DETAILS}" (клиент {CLIENT_NAME}) не создана: в пуле закончились свободные IP-адреса.
@@ -386,6 +488,39 @@ function parseIpPoolTicket(values: Record<string, string> | undefined) {
   };
 }
 
+function parseDomainTicket(values: Record<string, string> | undefined) {
+  const src = values ?? {};
+  return {
+    enabled: parseEnabled(src[DOMAIN_TICKET_KEYS.enabled], true),
+    department: src[DOMAIN_TICKET_KEYS.department] ?? "",
+    admins: parseCsv(src[DOMAIN_TICKET_KEYS.admins]),
+    responsible: src[DOMAIN_TICKET_KEYS.responsible] || null,
+    senderUuid: src[DOMAIN_TICKET_KEYS.senderUuid] || null,
+    topic: src[DOMAIN_TICKET_KEYS.topic] || DEFAULT_DOMAIN_TICKET_TOPIC,
+    message: src[DOMAIN_TICKET_KEYS.message] || DEFAULT_DOMAIN_TICKET_MESSAGE,
+  };
+}
+
+function serializeDomainTicket(ticket: {
+  enabled: boolean;
+  department: string;
+  admins: string[];
+  responsible: string | null;
+  senderUuid: string | null;
+  topic: string;
+  message: string;
+}) {
+  return {
+    [DOMAIN_TICKET_KEYS.enabled]: ticket.enabled ? "true" : "false",
+    [DOMAIN_TICKET_KEYS.department]: ticket.department ?? "",
+    [DOMAIN_TICKET_KEYS.admins]: (ticket.admins ?? []).join(","),
+    [DOMAIN_TICKET_KEYS.responsible]: ticket.responsible ?? "",
+    [DOMAIN_TICKET_KEYS.senderUuid]: ticket.senderUuid ?? "",
+    [DOMAIN_TICKET_KEYS.topic]: ticket.topic ?? "",
+    [DOMAIN_TICKET_KEYS.message]: ticket.message ?? "",
+  };
+}
+
 function serializeIpPoolTicket(ticket: {
   enabled: boolean;
   department: string;
@@ -449,6 +584,7 @@ function serializeAutoTicket(ticket: {
 
 const autoTicket = reactive(parseAutoTicket(defaultsStore.bot?.values));
 const ipPoolTicket = reactive(parseIpPoolTicket(defaultsStore.bot?.values));
+const domainTicket = reactive(parseDomainTicket(defaultsStore.bot?.values));
 const periodOptions = PERIOD_OPTIONS;
 
 const excludedPlanOptions = computed(() =>
@@ -509,6 +645,7 @@ async function submit() {
             ...(bot?.values ?? {}),
             ...serializeAutoTicket(autoTicket),
             ...serializeIpPoolTicket(ipPoolTicket),
+            ...serializeDomainTicket(domainTicket),
           },
         }),
       })
@@ -527,6 +664,7 @@ watch(
   (bot) => {
     Object.assign(autoTicket, parseAutoTicket(bot?.values));
     Object.assign(ipPoolTicket, parseIpPoolTicket(bot?.values));
+    Object.assign(domainTicket, parseDomainTicket(bot?.values));
   }
 );
 </script>

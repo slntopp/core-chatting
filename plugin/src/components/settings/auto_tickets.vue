@@ -224,9 +224,10 @@
           <n-text depth="3" style="display: block; margin-bottom: 12px">
             Creates a support ticket when a hosting order is kept but cPanel
             cannot create the account, usually because the domain is already
-            taken. One ticket per order. Placeholders: {CLIENT_NAME},
+            taken. One ticket per order. Who already owns the domain is added
+            as an internal note, not in this message. Placeholders: {CLIENT_NAME},
             {DOMAIN}, {INSTANCE}, {INSTANCE_UUID}, {PRODUCT}, {SERVICE_DETAILS},
-            {SERVICE}, {ERROR}, {EXISTING_INSTANCE}, {EXISTING_TITLE}
+            {SERVICE}, {ERROR}
           </n-text>
 
           <div class="bots_config_switch">
@@ -391,7 +392,6 @@ const DEFAULT_DOMAIN_TICKET_MESSAGE = `Здравствуйте.
 
 Заказ хостинга принят. Панель для домена {DOMAIN} не создана.
 
-Другая услуга: {EXISTING_TITLE} ({EXISTING_INSTANCE})
 Ошибка cPanel: {ERROR}
 
 Новая услуга: {SERVICE_DETAILS}
